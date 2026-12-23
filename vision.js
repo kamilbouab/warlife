@@ -1,12 +1,12 @@
 // VISION.JS : trouver les personnes dans une image, et dire si le viseur est sur l'une d'elles.
 // Ce fichier est utilisé à deux endroits : dans ia-worker.js (cas normal) et dans app.js.
-import { FilesetResolver, ObjectDetector } from './lib/vision_bundle.js';
+import { FilesetResolver, ObjectDetector } from './vision_bundle.js';
 
 export const TAILLE = 320;            // l'IA lit des images carrées de 320 x 320 pixels
 
 // Charge l'IA (environ 18 Mo la première fois, ensuite le téléphone la garde en mémoire)
 export async function chargerIA() {
-  const dossier = new URL('./lib/', import.meta.url).href;
+  const dossier = new URL('./', import.meta.url).href;
   const moteur = {
     wasmLoaderPath: dossier + 'vision_wasm_module_internal.js',
     wasmBinaryPath: dossier + 'vision_wasm_module_internal.wasm',
