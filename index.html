@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#23281c">
+<title>Laser game</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- Écran 1 : l'accueil -->
+<main id="accueil">
+  <svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="62"/><path d="M100 14v52M100 134v52M14 100h52M134 100h52"/><circle class="point" cx="100" cy="100" r="7"/></svg>
+  <h1>Laser game</h1>
+  <p>Étape 1 : le viseur. Pointe la caméra vers quelqu'un, le viseur devient rouge.</p>
+  <button id="activer">Activer la caméra</button>
+  <p id="message" role="status"></p>
+</main>
+
+<!-- Écran 2 : le jeu -->
+<section id="jeu" hidden>
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="dessin"></canvas>
+  <div id="viseur" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
+  <p id="etat" role="status">Chargement de l'IA…</p>
+  <p id="mesures"></p>
+  <button id="cadres" aria-pressed="false">Voir les cadres</button>
+</section>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

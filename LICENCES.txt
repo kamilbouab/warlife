@@ -1,0 +1,3 @@
+MediaPipe Tasks Vision 1.5.0 (Google) : licence Apache 2.0
+personnes.tflite : modele EfficientDet-Lite0 (google-coral/test_data), licence Apache 2.0, metadonnees ajoutees
+Texte de la licence : https://www.apache.org/licenses/LICENSE-2.0
