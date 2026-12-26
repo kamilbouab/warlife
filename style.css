@@ -31,5 +31,7 @@ h1 { font-size: 40px; line-height: 1.05; font-weight: 900; letter-spacing: -.02e
 #etat.cible { background: var(--rouge); color: #1c0300; }
 #mesures { bottom: calc(82px + env(safe-area-inset-bottom)); font-size: 14px; font-variant-numeric: tabular-nums; }
 #mesures:empty { display: none; }
-#cadres { position: absolute; bottom: calc(20px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); white-space: nowrap; }
+#boutons { position: absolute; bottom: calc(20px + env(safe-area-inset-bottom)); left: 0; right: 0; display: flex; justify-content: center; gap: 10px; }
+#boutons button { padding: 10px 14px; font-size: 15px; white-space: nowrap; }
+.miroir #video, .miroir #dessin { transform: scaleX(-1); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

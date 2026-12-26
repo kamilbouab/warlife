@@ -1,0 +1,3 @@
+silhouette.task : modeles MediaPipe Pose (pose_detection + pose_landmark_lite), Google, licence Apache 2.0.
+https://github.com/google-ai-edge/mediapipe
+Modification : metadonnees ajoutees, modeles regroupes dans un seul fichier.

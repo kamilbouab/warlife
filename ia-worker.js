@@ -1,15 +1,24 @@
-// IA-WORKER.JS : fait tourner l'IA dans un "worker", c'est-à-dire à côté de la page.
+// IA-WORKER.JS : fait tourner les IA dans un "worker", c'est-à-dire à côté de la page.
 // Sans lui, l'écran se figerait un court instant à chaque analyse.
-import { chargerIA } from './vision.js';
+import { chargerIA, chargerSilhouette } from './vision.js';
 
-const pret = chargerIA().then(
-  detecter => { postMessage({ pret: true }); return detecter; },
-  erreur => { postMessage({ erreur: String(erreur?.message || erreur) }); },
+let detecter = null, silhouette = null;
+
+chargerIA().then(
+  ia => {
+    detecter = ia;
+    postMessage({ pret: true });          // on peut déjà jouer avec les rectangles...
+    return chargerSilhouette().then(      // ...pendant que la silhouette charge
+      ia2 => { silhouette = ia2; },
+      erreur => console.warn('Silhouette indisponible, on garde les rectangles :', erreur));
+  },
+  erreur => postMessage({ erreur: String(erreur?.message || erreur) }),
 );
 
-onmessage = async ({ data }) => {
-  const detecter = await pret;
-  if (!detecter) return;
-  try { postMessage({ cadres: detecter(data) }); }
-  catch (erreur) { postMessage({ erreur: String(erreur?.message || erreur) }); }
+// La page demande soit « trouve les personnes » (cadres), soit « détaille celle-ci » (corps)
+onmessage = ({ data }) => {
+  try {
+    if (data.quoi === 'cadres') postMessage({ reponse: detecter(data.image) });
+    else postMessage({ reponse: silhouette ? silhouette(data) : { verdict: 'illisible' } });
+  } catch (erreur) { postMessage({ erreur: String(erreur?.message || erreur) }); }
 };
