@@ -4,3 +4,8 @@ Modification : metadonnees ajoutees, modeles regroupes dans un seul fichier.
 
 corps.tflite : modele MediaPipe Selfie Multiclass 256x256, Google, licence Apache 2.0, non modifie.
 https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Selfie-Multiclass
+
+tissu-1.bin et tissu-2.bin : RF-DETR-Seg Nano, Roboflow, licence Apache 2.0. Modification : poids stockes en int8, fichier compresse et coupe en deux.
+https://huggingface.co/Roboflow/rf-detr-seg-nano
+ort.js, ort-moteur.js, ort-moteur.bin : ONNX Runtime Web 1.31.1, Microsoft, licence MIT (moteur compresse).
+https://github.com/microsoft/onnxruntime

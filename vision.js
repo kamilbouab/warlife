@@ -1,4 +1,4 @@
-// VISION.JS : les deux IA du jeu.
+// VISION.JS : les deux premières IA du jeu (la 3e, pour le tissu, est dans tissu-worker.js).
 //   IA n°1 (personnes.tflite)  : trouve les personnes et les entoure d'un rectangle.
 //   IA n°2 (corps.tflite)      : classe chaque pixel : décor, cheveux, peau, visage, vêtements ou objet tenu (coussin, sac...).
 // Ce fichier est utilisé à deux endroits : dans ia-worker.js (cas normal) et dans app.js.
@@ -36,7 +36,7 @@ export function cadresVises(cadres, x, y, marge) {
 
 // ---------- IA n°2 : LE CORPS, SANS LES OBJETS ----------
 // Les 6 catégories du modèle : 0 décor, 1 cheveux, 2 peau du corps, 3 peau du visage, 4 vêtements, 5 objets
-const DECOR = 0, OBJETS = 5;
+const DECOR = 0, VETEMENTS = 4, OBJETS = 5;
 
 const creer = async puce => ImageSegmenter.createFromOptions(await moteur(), {
   baseOptions: { modelAssetPath: dossier + 'corps.tflite', delegate: puce },
@@ -45,13 +45,15 @@ const creer = async puce => ImageSegmenter.createFromOptions(await moteur(), {
   outputCategoryMask: false,
 });
 
-// Pour chaque pixel : 1 si c'est du corps, 0 si c'est du décor (mur...) ou un objet (coussin...)
+// Pour chaque pixel : 1 ou 2 si c'est du corps, 0 si c'est du décor (mur...) ou un objet (coussin...)
 function colorier(ia, image, notes) {
   const r = ia.segment(image);
   const decor = r.confidenceMasks[DECOR].getAsFloat32Array(), objets = r.confidenceMasks[OBJETS].getAsFloat32Array();
   const masque = new Uint8Array(decor.length);
+  // 1 = cheveux ou peau (corps, c'est sûr), 2 = tissu (vêtement... ou serviette : l'IA n°3 tranchera)
+  const tissu = r.confidenceMasks[VETEMENTS].getAsFloat32Array();
   notes?.set(decor);                 // pour comparer CPU et GPU au chargement
-  for (let i = 0; i < masque.length; i++) if (1 - decor[i] - objets[i] > 0.5) masque[i] = 1;
+  for (let i = 0; i < masque.length; i++) if (1 - decor[i] - objets[i] > 0.5) masque[i] = tissu[i] > 0.4 ? 2 : 1;
   r.close();
   return masque;
 }
@@ -90,10 +92,10 @@ export async function chargerSilhouette() {
   return ({ image, vx, vy }) => {
     const masque = colorier(ia, image);
     // On regarde le pixel visé et ses 8 voisins : il en faut au moins 5 sur 9 qui soient du corps
-    let nb = 0;
+    let nb = 0, nbTissu = 0;
     for (let y = Math.round(vy) - 1; y <= Math.round(vy) + 1; y++)
       for (let x = Math.round(vx) - 1; x <= Math.round(vx) + 1; x++)
-        if (x >= 0 && y >= 0 && x < DECOUPE && y < DECOUPE) nb += masque[y * DECOUPE + x];
-    return { verdict: nb >= 5 ? 'corps' : 'vide', masque, puce };
+        if (x >= 0 && y >= 0 && x < DECOUPE && y < DECOUPE) { const m = masque[y * DECOUPE + x]; nb += m > 0; nbTissu += m === 2; }
+    return { verdict: nb >= 5 ? 'corps' : 'vide', tissu: nbTissu * 2 > nb, masque, puce };
   };
 }
