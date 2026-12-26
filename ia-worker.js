@@ -4,16 +4,14 @@ import { chargerIA, chargerSilhouette } from './vision.js';
 
 let detecter = null, silhouette = null;
 
-chargerIA().then(
-  ia => {
-    detecter = ia;
-    postMessage({ pret: true });          // on peut déjà jouer avec les rectangles...
-    return chargerSilhouette().then(      // ...pendant que la silhouette charge
-      ia2 => { silhouette = ia2; },
-      erreur => console.warn('Silhouette indisponible, on garde les rectangles :', erreur));
-  },
-  erreur => postMessage({ erreur: String(erreur?.message || erreur) }),
-);
+async function preparer() {
+  detecter = await chargerIA();
+  // Si l'IA n°2 ne charge pas, on joue quand même avec les rectangles (mais sans la protection des objets)
+  try { silhouette = await chargerSilhouette(); }
+  catch (erreur) { console.warn('Silhouette indisponible, on garde les rectangles :', erreur); }
+  postMessage({ pret: true });
+}
+preparer().catch(erreur => postMessage({ erreur: String(erreur?.message || erreur) }));
 
 // La page demande soit « trouve les personnes » (cadres), soit « détaille celle-ci » (corps)
 onmessage = ({ data }) => {

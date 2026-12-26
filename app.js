@@ -15,6 +15,7 @@ let ia = null;                // les deux IA : ia.cadres(image) et ia.corps(dema
 let occupe = false;           // vrai pendant que l'IA travaille : on ne lui envoie pas deux images à la fois
 let gros = true;              // gros plan (cible loin) ou plan large (cible proche)
 let dernierTouche = -1e9;       // heure de la dernière image où une personne était visée
+let suivi = null;             // la personne visée à l'analyse précédente, pour ne pas la rechercher à chaque fois
 let methode = '';             // ce qui a servi à décider : 'silhouette' ou 'rectangle'
 let voirCadres = false;
 let sens = 'environment';     // 'environment' = caméra arrière, 'user' = caméra avant
@@ -49,9 +50,8 @@ async function preparerIA() {
   catch (e) {                 // téléphone plus ancien : mêmes IA, mais dans la page
     console.warn('Worker indisponible, IA dans la page :', e);
     const detecter = await chargerIA();
-    let silhouette = null;
+    const silhouette = await chargerSilhouette().catch(e => console.warn('Silhouette indisponible :', e));
     ia = { cadres: async image => detecter(image), corps: async demande => silhouette ? silhouette(demande) : { verdict: 'illisible' } };
-    chargerSilhouette().then(s => { silhouette = s; }, e => console.warn('Silhouette indisponible :', e));
   }
 }
 function avecWorker() {
@@ -73,8 +73,8 @@ function avecWorker() {
 function boucle() {
   requestAnimationFrame(boucle);
   if (ia && !occupe && video.videoWidth && video.readyState >= 2) analyserUneImage();
-  // On garde le rouge 0,3 s si l'IA perd la personne un instant, sinon il clignoterait
-  const vise = performance.now() - dernierTouche < 300;
+  // Le rouge tient jusqu'à l'analyse suivante, sinon il clignoterait sur un téléphone lent
+  const vise = performance.now() - dernierTouche < Math.max(300, 1.6 * Math.max(0, ...durees.slice(-5)));
   $('viseur').classList.toggle('cible', vise);
   $('etat').classList.toggle('cible', vise);
   if (ia) ecrire($('etat'), vise ? 'Cible !' : 'Aucune cible');
@@ -88,39 +88,43 @@ async function analyserUneImage() {
   // On garde une copie de l'image : les deux IA doivent regarder exactement la même
   if (photo.canvas.width !== L || photo.canvas.height !== H) { photo.canvas.width = L; photo.canvas.height = H; }
   photo.drawImage(video, 0, 0, L, H);
-  // IA n°1 : on lui donne un carré pris au centre
-  const cote = Math.min(L, H) * (gros ? 0.5 : 1), gauche = (L - cote) / 2, haut = (H - cote) / 2;
-  petite.drawImage(photo.canvas, gauche, haut, cote, cote, 0, 0, TAILLE, TAILLE);
   try {
-    const e = cote / TAILLE;
-    // Les cadres reviennent en pixels de la petite image : on les remet en pixels de la caméra
-    const cadres = (await ia.cadres(petite.getImageData(0, 0, TAILLE, TAILLE)))
-      .map(k => ({ x: gauche + k.x * e, y: haut + k.y * e, l: k.l * e, h: k.h * e }));
-    const bord = cote * 0.02;
-    const coupe = k => k.x < gauche + bord || k.y < haut + bord || k.x + k.l > gauche + cote - bord || k.y + k.h > haut + cote - bord;
-    // Marge négative : on prend un peu plus large que le rectangle, la silhouette fera le tri
-    let candidats = cadresVises(cadres, L / 2, H / 2, -0.05);
-    if (gros && candidats.some(coupe)) candidats = [];   // personne trop proche pour le gros plan : le plan large s'en occupe
-    let resultat = null;
-    for (const k of candidats.slice(0, 2)) {             // deux au maximum, si des personnes se chevauchent
-      resultat = await examiner(k, { gauche, haut, cote, bord }, L, H);
-      if (resultat.touche) break;
-    }
+    // IA n°1 une fois sur trois quand on suit déjà quelqu'un : sa place change peu entre deux images
+    const vu = suivi && ++suivi.age <= 2 ? suivi : await chercher(L, H);
+    const resultat = vu.personne ? await examiner(vu.personne, vu.carre, L, H) : null;
     if (resultat) {
-      methode = resultat.masque ? 'silhouette' : 'rectangle';
-      // Touché : rouge. Contour lu mais viseur à côté : on éteint tout de suite, sans attendre les 0,3 s.
+      methode = resultat.masque ? 'silhouette ' + resultat.puce : 'rectangle';
+      // Touché : rouge. Viseur sur un objet, un mur ou le vide : on éteint tout de suite, sans attendre les 0,3 s.
       if (resultat.touche) dernierTouche = performance.now();
       else if (resultat.masque) dernierTouche = -1e9;
     }
-    if (voirCadres && (resultat || !gros)) dessinerCadres(cadres, resultat, L, H);
+    if (voirCadres && (resultat || !gros)) dessinerCadres(vu.cadres, resultat, L, H);
     // Le plan qui a trouvé quelqu'un est gardé, sinon on essaie l'autre
     if (!resultat) gros = !gros;
+    suivi = resultat?.touche ? vu : null;   // pas touché : on recherche tout le monde à la prochaine image
     mesurer(performance.now() - debut);
   } catch (e) {
     console.error(e); ia = null;
     ecrire($('etat'), "L'IA s'est arrêtée. Recharge la page.");
   }
   occupe = false;
+}
+
+// IA n°1 : trouve les personnes et choisit celle qui est sous le viseur
+async function chercher(L, H) {
+  // On lui donne un carré pris au centre
+  const cote = Math.min(L, H) * (gros ? 0.5 : 1), gauche = (L - cote) / 2, haut = (H - cote) / 2, e = cote / TAILLE, bord = cote * 0.02;
+  petite.drawImage(photo.canvas, gauche, haut, cote, cote, 0, 0, TAILLE, TAILLE);
+  // Les cadres reviennent en pixels de la petite image : on les remet en pixels de la caméra
+  const cadres = (await ia.cadres(petite.getImageData(0, 0, TAILLE, TAILLE)))
+    .map(k => ({ x: gauche + k.x * e, y: haut + k.y * e, l: k.l * e, h: k.h * e }));
+  const coupe = k => k.x < gauche + bord || k.y < haut + bord || k.x + k.l > gauche + cote - bord || k.y + k.h > haut + cote - bord;
+  // Marge négative : on prend un peu plus large que le rectangle, l'IA n°2 fera le tri
+  let vises = cadresVises(cadres, L / 2, H / 2, -0.05);
+  if (gros && vises.some(coupe)) vises = [];   // personne trop proche pour le gros plan : le plan large s'en occupe
+  // Plusieurs personnes au même endroit : on découpe autour de la plus grande, l'IA n°2 colorie tout le monde
+  const personne = vises.sort((a, b) => b.l * b.h - a.l * a.h)[0];
+  return { cadres, personne, carre: { gauche, haut, cote, bord }, age: 0 };
 }
 
 // IA n°2 : découpe UNE personne dans l'image nette et demande si le viseur est sur son corps
@@ -134,17 +138,13 @@ async function examiner(k, carre, L, H) {
   const m = k.l * 0.06; x1 -= m; y1 -= m; x2 += m; y2 += m;
   const cote = Math.max(x2 - x1, y2 - y1) * 1.1, e = DECOUPE / cote;
   const gauche = (x1 + x2 - cote) / 2, haut = (y1 + y2 - cote) / 2;
-  // Fond gris, puis seulement l'intérieur du rectangle : sinon l'IA peut choisir le voisin
-  decoupe.fillStyle = '#808080'; decoupe.fillRect(0, 0, DECOUPE, DECOUPE);
-  decoupe.save();
-  decoupe.beginPath(); decoupe.rect((x1 - gauche) * e, (y1 - haut) * e, (x2 - x1) * e, (y2 - y1) * e); decoupe.clip();
+  decoupe.fillStyle = '#808080'; decoupe.fillRect(0, 0, DECOUPE, DECOUPE);   // gris là où la découpe dépasse de l'image
   decoupe.drawImage(photo.canvas, -gauche * e, -haut * e, L * e, H * e);
-  decoupe.restore();
   const r = await ia.corps({
     image: decoupe.getImageData(0, 0, DECOUPE, DECOUPE),
-    vx: (L / 2 - gauche) * e, vy: (H / 2 - haut) * e, aire: (x2 - x1) * (y2 - y1) * e * e,
+    vx: (L / 2 - gauche) * e, vy: (H / 2 - haut) * e,
   });
-  // Contour illisible (ou IA n°2 pas encore chargée) : on revient au rectangle, avec 8 % retirés de chaque côté
+  // IA n°2 pas chargée : on revient au rectangle, avec 8 % retirés de chaque côté
   const touche = r.verdict === 'illisible' ? cadresVises([k], L / 2, H / 2, 0.08).length > 0 : r.verdict === 'corps';
   return { ...r, touche, gauche, haut, cote };
 }

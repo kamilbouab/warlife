@@ -1,8 +1,8 @@
 // VISION.JS : les deux IA du jeu.
 //   IA n°1 (personnes.tflite)  : trouve les personnes et les entoure d'un rectangle.
-//   IA n°2 (silhouette.task)   : sur UNE personne, dit quels pixels sont du corps et place 33 points (nez, épaules, genoux...).
+//   IA n°2 (corps.tflite)      : classe chaque pixel : décor, cheveux, peau, visage, vêtements ou objet tenu (coussin, sac...).
 // Ce fichier est utilisé à deux endroits : dans ia-worker.js (cas normal) et dans app.js.
-import { ObjectDetector, PoseLandmarker } from './vision_bundle.js';
+import { ObjectDetector, ImageSegmenter } from './vision_bundle.js';
 
 export const TAILLE = 320;            // l'IA n°1 lit des images carrées de 320 x 320 pixels
 export const DECOUPE = 256;           // l'IA n°2 lit des images carrées de 256 x 256 pixels
@@ -34,31 +34,66 @@ export function cadresVises(cadres, x, y, marge) {
   return cadres.filter(k => x > k.x + k.l * marge && x < k.x + k.l * (1 - marge) && y > k.y && y < k.y + k.h);
 }
 
-// ---------- IA n°2 : LA SILHOUETTE ----------
+// ---------- IA n°2 : LE CORPS, SANS LES OBJETS ----------
+// Les 6 catégories du modèle : 0 décor, 1 cheveux, 2 peau du corps, 3 peau du visage, 4 vêtements, 5 objets
+const DECOR = 0, OBJETS = 5;
+
+const creer = async puce => ImageSegmenter.createFromOptions(await moteur(), {
+  baseOptions: { modelAssetPath: dossier + 'corps.tflite', delegate: puce },
+  runningMode: 'IMAGE',
+  outputConfidenceMasks: true,        // une note de 0 à 1 par pixel, pour chaque catégorie
+  outputCategoryMask: false,
+});
+
+// Pour chaque pixel : 1 si c'est du corps, 0 si c'est du décor (mur...) ou un objet (coussin...)
+function colorier(ia, image, notes) {
+  const r = ia.segment(image);
+  const decor = r.confidenceMasks[DECOR].getAsFloat32Array(), objets = r.confidenceMasks[OBJETS].getAsFloat32Array();
+  const masque = new Uint8Array(decor.length);
+  notes?.set(decor);                 // pour comparer CPU et GPU au chargement
+  for (let i = 0; i < masque.length; i++) if (1 - decor[i] - objets[i] > 0.5) masque[i] = 1;
+  r.close();
+  return masque;
+}
+
+// Un bonhomme dessiné par calcul, juste pour vérifier la puce graphique avant de jouer
+function bonhomme() {
+  const image = new ImageData(DECOUPE, DECOUPE);
+  for (let y = 0; y < DECOUPE; y++) for (let x = 0; x < DECOUPE; x++) {
+    const tete = ((x - 128) / 26) ** 2 + ((y - 70) / 34) ** 2 < 1, corps = ((x - 128) / 62) ** 2 + ((y - 215) / 110) ** 2 < 1;
+    image.data.set(tete ? [214, 165, 138, 255] : corps ? [40, 60, 120, 255] : [190, 190 - y / 8, 180, 255], (y * DECOUPE + x) * 4);
+  }
+  return image;
+}
+
 export async function chargerSilhouette() {
-  const ia = await PoseLandmarker.createFromOptions(await moteur(), {
-    baseOptions: { modelAssetPath: dossier + 'silhouette.task', delegate: 'CPU' },
-    runningMode: 'IMAGE',
-    numPoses: 1,
-    outputSegmentationMasks: true,    // on veut le contour, pas seulement les points
-  });
-  // image : la personne découpée. vx, vy : où tombe le viseur dans cette découpe. aire : surface du rectangle (en pixels).
-  return ({ image, vx, vy, aire }) => {
-    const r = ia.detect(image);
-    if (!r.landmarks.length) { r.close(); return { verdict: 'illisible' }; }
-    // Pour chaque pixel, l'IA donne une note de 0 (décor) à 1 (corps). On coupe à 0,5.
-    const notes = r.segmentationMasks[0].getAsFloat32Array();
-    const masque = new Uint8Array(notes.length);
-    let surface = 0;
-    for (let i = 0; i < notes.length; i++) if (notes[i] > 0.5) { masque[i] = 1; surface++; }
-    const points = r.landmarks[0].map(p => ({ x: p.x * DECOUPE, y: p.y * DECOUPE, sur: p.visibility }));
-    r.close();
-    if (surface < aire * 0.08) return { verdict: 'illisible' };   // presque rien de colorié : on ne s'y fie pas
-    // Le viseur touche si le pixel visé, ou un de ses voisins, est du corps
-    let touche = false;
+  let ia = await creer('CPU'), puce = 'CPU';       // CPU = processeur : toujours fiable
+  const gpu = await creer('GPU').catch(() => null); // GPU = puce graphique : souvent plus rapide, mais pas fiable partout
+  if (gpu) {
+    // On fait travailler les deux sur la même image : le GPU n'est gardé que s'il est d'accord et plus rapide
+    let bon = false;
+    try {
+      const image = bonhomme();
+      const essai = i => { const t = performance.now(); const notes = new Float32Array(DECOUPE * DECOUPE); colorier(i, image, notes); return { notes, ms: performance.now() - t }; };
+      if (essai(gpu).ms < 3000) {                  // premier tour : toujours plus lent, on ne le compte pas
+        essai(ia);
+        const a = essai(ia), b = essai(gpu);
+        let ecart = 0, mini = 1, maxi = 0;         // les deux doivent donner les mêmes notes, à 2 % près en moyenne
+        a.notes.forEach((n, k) => { ecart += Math.abs(n - b.notes[k]) / a.notes.length; mini = Math.min(mini, n); maxi = Math.max(maxi, n); });
+        bon = maxi - mini > 0.1 && ecart < 0.02 && b.ms < a.ms;
+      }
+    } catch (e) { console.warn('GPU écarté :', e); }
+    if (bon) { ia.close(); ia = gpu; puce = 'GPU'; } else try { gpu.close(); } catch {}
+  }
+
+  // image : la personne découpée. vx, vy : où tombe le viseur dans cette découpe.
+  return ({ image, vx, vy }) => {
+    const masque = colorier(ia, image);
+    // On regarde le pixel visé et ses 8 voisins : il en faut au moins 5 sur 9 qui soient du corps
+    let nb = 0;
     for (let y = Math.round(vy) - 1; y <= Math.round(vy) + 1; y++)
       for (let x = Math.round(vx) - 1; x <= Math.round(vx) + 1; x++)
-        if (x >= 0 && y >= 0 && x < DECOUPE && y < DECOUPE && masque[y * DECOUPE + x]) touche = true;
-    return { verdict: touche ? 'corps' : 'vide', masque, points };
+        if (x >= 0 && y >= 0 && x < DECOUPE && y < DECOUPE) nb += masque[y * DECOUPE + x];
+    return { verdict: nb >= 5 ? 'corps' : 'vide', masque, puce };
   };
 }
