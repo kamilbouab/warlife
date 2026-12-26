@@ -9,6 +9,7 @@ const toile = (l, h, options) => Object.assign(document.createElement('canvas'),
 const photo = toile(1280, 720);                                             // copie nette de l'image de la caméra
 const petite = toile(TAILLE, TAILLE, { willReadFrequently: true });         // pour l'IA n°1 (rectangles)
 const decoupe = toile(DECOUPE, DECOUPE, { willReadFrequently: true });      // pour l'IA n°2 (silhouette)
+const decoupe3 = toile(312, 312, { willReadFrequently: true });               // pour l'IA n°3 (tissu)
 const calque = toile(DECOUPE, DECOUPE);                                     // silhouette coloriée, pour l'afficher
 
 let ia = null;                // les deux IA : ia.cadres(image) et ia.corps(demande), une fois chargées
@@ -69,6 +70,48 @@ function avecWorker() {
   });
 }
 
+// L'IA n°3 dit si le tissu sous le viseur est un vêtement porté ou un objet tenu (serviette, oreiller).
+// Elle travaille à son rythme, sans faire attendre les deux autres.
+const tissu = { etat: 'charge', puce: '', occupe: false, avis: null, duree: 0 };
+function preparerTissu() {
+  try {
+    const w = tissu.w = new Worker(new URL('./tissu-worker.js', import.meta.url), { type: 'module' });
+    const rate = e => { console.warn('IA tissu indisponible :', e); w.terminate(); Object.assign(tissu, { etat: 'absent', avis: null }); };
+    w.onerror = e => rate(e.message);
+    w.onmessage = ({ data }) => {
+      if (data.erreur) return rate(data.erreur);
+      if (data.pret) return Object.assign(tissu, { etat: 'pret', puce: data.puce });
+      const { demande } = tissu, { masque, l, h } = data.reponse;
+      tissu.duree = performance.now() - demande.heure;
+      tissu.occupe = false;
+      if (demande.numero !== tissu.numero) return;       // le viseur a quitté le tissu entre-temps : avis périmé
+      const x = Math.min(l - 1, Math.floor(demande.vx * l)), y = Math.min(h - 1, Math.floor(demande.vy * h));
+      // Son contour est moins fin : on regarde aussi les 8 cases voisines, 3 sur 9 suffisent
+      let nb = 0;
+      for (let j = Math.max(0, y - 1); j <= Math.min(h - 1, y + 1); j++) for (let i = Math.max(0, x - 1); i <= Math.min(l - 1, x + 1); i++) nb += masque[j * l + i];
+      tissu.avis = { heure: demande.heure, corps: nb >= 3, masque, l, h };
+    };
+  } catch (e) { tissu.etat = 'absent'; }
+}
+// Le viseur est sur du tissu : est-ce la personne ? (découpe : gauche, haut, cote, en pixels de la caméra)
+tissu.numero = 0;
+function estUnVetement(gauche, haut, cote, L, H) {
+  if (tissu.etat === 'absent') return true;              // pas d'IA n°3 : on fait comme avant
+  if (tissu.etat === 'pret' && !tissu.occupe) {
+    const e = 312 / cote;
+    decoupe3.fillStyle = '#808080'; decoupe3.fillRect(0, 0, 312, 312);
+    decoupe3.drawImage(photo.canvas, -gauche * e, -haut * e, L * e, H * e);
+    const image = decoupe3.getImageData(0, 0, 312, 312);
+    tissu.occupe = true;
+    tissu.demande = { heure: performance.now(), numero: tissu.numero, vx: (L / 2 - gauche) / cote, vy: (H / 2 - haut) / cote };
+    tissu.w.postMessage({ image }, [image.data.buffer]);
+  }
+  // Tant qu'elle n'a pas répondu, ou si sa réponse est trop vieille : pas de rouge. Dans le doute, pas de dégâts.
+  const { avis } = tissu;
+  return !!avis && avis.corps && performance.now() - avis.heure < Math.max(600, tissu.duree * 2.5);
+}
+const oublierTissu = () => { tissu.avis = null; tissu.numero++; };
+
 // ---------- 3. LA BOUCLE : s'exécute à chaque rafraîchissement de l'écran ----------
 function boucle() {
   requestAnimationFrame(boucle);
@@ -91,9 +134,10 @@ async function analyserUneImage() {
   try {
     // IA n°1 une fois sur trois quand on suit déjà quelqu'un : sa place change peu entre deux images
     const vu = suivi && ++suivi.age <= 2 ? suivi : await chercher(L, H);
+    if (!vu.personne) oublierTissu();
     const resultat = vu.personne ? await examiner(vu.personne, vu.carre, L, H) : null;
     if (resultat) {
-      methode = resultat.masque ? 'silhouette ' + resultat.puce : 'rectangle';
+      methode = resultat.masque ? 'corps ' + resultat.puce : 'rectangle';
       // Touché : rouge. Viseur sur un objet, un mur ou le vide : on éteint tout de suite, sans attendre les 0,3 s.
       if (resultat.touche) dernierTouche = performance.now();
       else if (resultat.masque) dernierTouche = -1e9;
@@ -144,8 +188,10 @@ async function examiner(k, carre, L, H) {
     image: decoupe.getImageData(0, 0, DECOUPE, DECOUPE),
     vx: (L / 2 - gauche) * e, vy: (H / 2 - haut) * e,
   });
-  // IA n°2 pas chargée : on revient au rectangle, avec 8 % retirés de chaque côté
-  const touche = r.verdict === 'illisible' ? cadresVises([k], L / 2, H / 2, 0.08).length > 0 : r.verdict === 'corps';
+  let touche;
+  if (r.verdict === 'illisible') touche = cadresVises([k], L / 2, H / 2, 0.08).length > 0;   // IA n°2 absente : rectangle, avec 8 % retirés de chaque côté
+  else if (r.verdict === 'corps' && r.tissu) touche = estUnVetement(gauche, haut, cote, L, H);
+  else { touche = r.verdict === 'corps'; oublierTissu(); }
   return { ...r, touche, gauche, haut, cote };
 }
 
@@ -158,7 +204,13 @@ function dessinerCadres(cadres, resultat, Lv, Hv) {
   for (const k of cadres) pinceau.strokeRect(X(k.x), Y(k.y), k.l * e, k.h * e);
   if (!resultat?.masque) return;
   const couleur = calque.createImageData(DECOUPE, DECOUPE), [r, v, b] = resultat.touche ? [255, 59, 47] : [70, 200, 255];
-  resultat.masque.forEach((corps, i) => { if (corps) couleur.data.set([r, v, b, 130], i * 4); });
+  resultat.masque.forEach((corps, i) => { 
+    if (!corps) return;
+    // Tissu que l'IA n°3 ne donne pas à la personne : on ne le colorie pas
+    const a = tissu.avis;
+    if (corps === 2 && a && !a.masque[Math.floor(Math.floor(i / DECOUPE) * a.h / DECOUPE) * a.l + Math.floor(i % DECOUPE * a.l / DECOUPE)]) return;
+    couleur.data.set([r, v, b, 130], i * 4);
+  });
   calque.putImageData(couleur, 0, 0);
   pinceau.drawImage(calque.canvas, X(resultat.gauche), Y(resultat.haut), resultat.cote * e, resultat.cote * e);
 }
@@ -166,7 +218,7 @@ function mesurer(ms) {
   const t = performance.now();
   durees = [...durees, ms].slice(-20);
   heures = [...heures, t].filter(h => t - h < 2000);
-  if (heures.length % 5 === 0) ecrire($('mesures'), `${Math.round(heures.length / 2)} analyses/s · ${Math.round(durees.reduce((a, b) => a + b) / durees.length)} ms${methode && ' · ' + methode}`);
+  if (heures.length % 5 === 0) ecrire($('mesures'), `${Math.round(heures.length / 2)}/s · ${Math.round(durees.reduce((a, b) => a + b) / durees.length)} ms${methode && ' · ' + methode} · tissu ${tissu.etat === 'pret' ? tissu.puce + (tissu.duree ? ' ' + Math.round(tissu.duree) + ' ms' : '') : tissu.etat === 'charge' ? '…' : 'non'}`);
 }
 $('cadres').onclick = () => {
   voirCadres = !voirCadres;
@@ -197,7 +249,7 @@ $('activer').onclick = async () => {
   $('accueil').hidden = true; $('jeu').hidden = false;
   navigator.wakeLock?.request('screen').catch(() => {});   // empêche l'écran de s'éteindre
   boucle();
-  preparerIA().catch(e => { console.error(e); ecrire($('etat'), "L'IA n'a pas chargé. Vérifie ta connexion et recharge."); });
+  preparerIA().then(preparerTissu).catch(e => { console.error(e); ecrire($('etat'), "L'IA n'a pas chargé. Vérifie ta connexion et recharge."); });
 };
 // Quand on revient sur la page après l'avoir quittée, iOS coupe parfois la caméra : on la relance
 document.addEventListener('visibilitychange', () => {
