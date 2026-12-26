@@ -1,6 +1,6 @@
 // IA-WORKER.JS : fait tourner les IA dans un "worker", c'est-à-dire à côté de la page.
 // Sans lui, l'écran se figerait un court instant à chaque analyse.
-import { chargerIA, chargerSilhouette } from './vision.js';
+import { chargerIA, chargerSilhouette } from './vision.js?v=4';
 
 let detecter = null, silhouette = null;
 

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#23281c">
 <title>Laser game</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 
@@ -13,9 +13,10 @@
 <main id="accueil">
   <svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="62"/><path d="M100 14v52M100 134v52M14 100h52M134 100h52"/><circle class="point" cx="100" cy="100" r="7"/></svg>
   <h1>Laser game</h1>
-  <p>Étape 1 : le viseur. Pointe la caméra vers quelqu'un, le viseur devient rouge.</p>
+  <p>Étape 1 : le viseur. Vise ton adversaire sans bouclier une seconde pour scanner sa tenue. Ensuite, le viseur rougit sur son corps, pas sur ce qui le protège.</p>
   <button id="activer">Activer la caméra</button>
   <p id="message" role="status"></p>
+  <p id="version"></p>
 </main>
 
 <!-- Écran 2 : le jeu -->
@@ -26,11 +27,12 @@
   <p id="etat" role="status">Chargement de l'IA…</p>
   <p id="mesures"></p>
   <div id="boutons">
-    <button id="inverser">Inverser la caméra</button>
-    <button id="cadres" aria-pressed="false">Voir les cadres</button>
+    <button id="inverser">Inverser</button>
+    <button id="rescan">Refaire le scan</button>
+    <button id="cadres" aria-pressed="false">Cadres</button>
   </div>
 </section>
 
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=4"></script>
 </body>
 </html>

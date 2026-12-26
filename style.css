@@ -35,3 +35,4 @@ h1 { font-size: 40px; line-height: 1.05; font-weight: 900; letter-spacing: -.02e
 #boutons button { padding: 10px 14px; font-size: 15px; white-space: nowrap; }
 .miroir #video, .miroir #dessin { transform: scaleX(-1); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+#version { font-size: 14px; opacity: .8; }
