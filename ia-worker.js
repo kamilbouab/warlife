@@ -1,22 +1,26 @@
-// IA-WORKER.JS : fait tourner les IA dans un "worker", c'est-à-dire à côté de la page.
-// Sans lui, l'écran se figerait un court instant à chaque analyse.
-import { chargerIA, chargerSilhouette } from './vision.js?v=4';
+// IA-WORKER.JS : fait tourner les IA dans des "workers", c'est-à-dire à côté de la page.
+// Sans eux, l'écran se figerait un court instant à chaque analyse.
+// Ce fichier est lancé deux fois, pour que les IA travaillent en même temps au lieu de se faire la queue :
+//   « corps »    : IA n°2 seule. Elle décide du rouge ou du blanc, donc personne ne doit la faire attendre.
+//   « reperage » : IA n°1 (rectangles) et IA n°3 (partie du corps).
+import { chargerIA, chargerSilhouette, chargerZones } from './vision.js?v=5';
 
-let detecter = null, silhouette = null;
+const outils = {};
 
 async function preparer() {
-  detecter = await chargerIA();
-  // Si l'IA n°2 ne charge pas, on joue quand même avec les rectangles (mais sans la protection des objets)
-  try { silhouette = await chargerSilhouette(); }
-  catch (erreur) { console.warn('Silhouette indisponible, on garde les rectangles :', erreur); }
+  if (self.name === 'corps') {
+    // Si l'IA n°2 ne charge pas, on joue quand même avec les rectangles (mais sans la protection des objets)
+    outils.corps = await chargerSilhouette().catch(e => { console.warn('Silhouette indisponible, on garde les rectangles :', e); return () => ({ verdict: 'illisible' }); });
+  } else {
+    outils.cadres = await chargerIA();
+    // Si l'IA n°3 ne charge pas, le jeu marche, mais sans dire quelle partie du corps est visée
+    outils.zone = await chargerZones().catch(e => { console.warn('Zones indisponibles :', e); return () => ({ zone: null }); });
+  }
   postMessage({ pret: true });
 }
 preparer().catch(erreur => postMessage({ erreur: String(erreur?.message || erreur) }));
 
-// La page demande soit « trouve les personnes » (cadres), soit « détaille celle-ci » (corps)
 onmessage = ({ data }) => {
-  try {
-    if (data.quoi === 'cadres') postMessage({ reponse: detecter(data.image) });
-    else postMessage({ reponse: silhouette ? silhouette(data) : { verdict: 'illisible' } });
-  } catch (erreur) { postMessage({ erreur: String(erreur?.message || erreur) }); }
+  try { postMessage({ reponse: outils[data.quoi](data.quoi === 'cadres' ? data.image : data) }); }
+  catch (erreur) { postMessage({ erreur: String(erreur?.message || erreur) }); }
 };

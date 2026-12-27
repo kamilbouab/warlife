@@ -1,6 +1,7 @@
 // APP.JS : le chef d'orchestre. Il ouvre la caméra, envoie des images à l'IA et met l'écran à jour.
-import { chargerIA, chargerSilhouette, cadresVises } from './vision.js?v=4';
-import { VERSION, TAILLE, DECOUPE } from './reglages.js?v=4';
+import { chargerIA, chargerSilhouette, chargerZones, cadresVises } from './vision.js?v=5';
+import { VERSION, TAILLE, DECOUPE } from './reglages.js?v=5';
+import { NOMS, BRAS, JAMBES } from './zones.js?v=5';
 
 const $ = id => document.getElementById(id);
 const video = $('video'), dessin = $('dessin'), pinceau = dessin.getContext('2d');
@@ -9,13 +10,14 @@ const video = $('video'), dessin = $('dessin'), pinceau = dessin.getContext('2d'
 const toile = (l, h, options) => Object.assign(document.createElement('canvas'), { width: l, height: h }).getContext('2d', options);
 const photo = toile(1280, 720);                                             // copie nette de l'image de la caméra
 const petite = toile(TAILLE, TAILLE, { willReadFrequently: true });         // pour l'IA n°1 (rectangles)
-const decoupe = toile(DECOUPE, DECOUPE, { willReadFrequently: true });      // pour l'IA n°2 (silhouette)
+const decoupe = toile(DECOUPE, DECOUPE, { willReadFrequently: true });      // pour les IA n°2 (corps) et n°3 (zones)
 const calque = toile(DECOUPE, DECOUPE);                                     // silhouette coloriée, pour l'afficher
 
-let ia = null;                // les deux IA : ia.cadres(image) et ia.corps(demande), une fois chargées
+let ia = null;                // les IA : ia.cadres(image), ia.corps(demande) et ia.zone(demande), une fois chargées
 let occupe = false;           // vrai pendant que l'IA travaille : on ne lui envoie pas deux images à la fois
 let gros = true;              // gros plan (cible loin) ou plan large (cible proche)
-let dernierTouche = -1e9;       // heure de la dernière image où une personne était visée
+let vise = false;             // le viseur est-il sur un corps ? décidé à chaque analyse
+let zone = null;              // partie du corps visée : 'tete', 'torse', 'bras', 'jambes' (ou null)
 let suivi = null;             // la personne visée à l'analyse précédente, pour ne pas la rechercher à chaque fois
 let ecartTenue = null;        // écart entre le tissu visé et la tenue scannée
 let methode = '';             // ce qui a servi à décider : 'silhouette' ou 'rectangle'
@@ -55,20 +57,30 @@ async function preparerIA() {
     console.warn('Worker indisponible, IA dans la page :', e);
     const detecter = await chargerIA();
     const silhouette = await chargerSilhouette().catch(e => console.warn('Silhouette indisponible :', e));
-    ia = { cadres: async image => detecter(image), corps: async demande => silhouette ? silhouette(demande) : { verdict: 'illisible' } };
+    const zones = await chargerZones().catch(e => console.warn('Zones indisponibles :', e));
+    ia = { zone: async demande => zones ? zones(demande) : { zone: null }, cadres: async image => detecter(image), corps: async demande => silhouette ? silhouette(demande) : { verdict: 'illisible' } };
   }
 }
-function avecWorker() {
+async function avecWorker() {
+  // Deux workers : pendant que l'un cherche les personnes et les zones, l'autre surveille le viseur sans s'arrêter
+  const [reperage, corps] = await Promise.all([lancerWorker('reperage'), lancerWorker('corps')]);
+  return {
+    cadres: image => reperage({ quoi: 'cadres', image }),
+    zone: demande => reperage({ quoi: 'zone', ...demande }),
+    corps: demande => corps({ quoi: 'corps', ...demande }),
+  };
+}
+function lancerWorker(name) {
   return new Promise((ok, echec) => {
-    const w = new Worker(new URL('./ia-worker.js?v=4', import.meta.url), { type: 'module' });
-    let attente = null;
-    const demander = message => new Promise((ok, echec) => { attente = { ok, echec }; w.postMessage(message, [message.image.data.buffer]); });
-    const rate = e => { w.terminate(); const x = new Error(e); echec(x); attente?.echec(x); };
+    const w = new Worker(new URL('./ia-worker.js?v=5', import.meta.url), { type: 'module', name });
+    const file = [];             // questions en attente : le worker répond dans l'ordre où on les pose
+    const demander = message => new Promise((ok, echec) => { file.push({ ok, echec }); w.postMessage(message, [message.image.data.buffer]); });
+    const rate = e => { w.terminate(); const x = new Error(e); echec(x); file.forEach(a => a.echec(x)); };
     w.onerror = e => rate(e.message || 'worker');
     w.onmessage = ({ data }) => {
       if (data.erreur) rate(data.erreur);
-      else if (data.pret) ok({ cadres: image => demander({ quoi: 'cadres', image }), corps: demande => demander({ quoi: 'corps', ...demande }) });
-      else attente.ok(data.reponse);
+      else if (data.pret) ok(demander);
+      else file.shift().ok(data.reponse);
     };
   });
 }
@@ -77,11 +89,9 @@ function avecWorker() {
 function boucle() {
   requestAnimationFrame(boucle);
   if (ia && !occupe && video.videoWidth && video.readyState >= 2) analyserUneImage();
-  // Le rouge tient jusqu'à l'analyse suivante, sinon il clignoterait sur un téléphone lent
-  const vise = performance.now() - dernierTouche < Math.max(300, 1.6 * Math.max(0, ...durees.slice(-5)));
   $('viseur').classList.toggle('cible', vise);
   $('etat').classList.toggle('cible', vise);
-  if (ia) ecrire($('etat'), scan < IMAGES_SCAN ? 'Scan : vise ton adversaire, sans bouclier' : vise ? 'Cible !' : 'Aucune cible');
+  if (ia) ecrire($('etat'), scan < IMAGES_SCAN ? 'Scan : vise ton adversaire, sans bouclier' : vise ? NOMS[zone] || 'Cible !' : 'Aucune cible');
 }
 const ecrire = (element, texte) => { if (element.textContent !== texte) element.textContent = texte; };
 
@@ -93,28 +103,74 @@ async function analyserUneImage() {
   if (photo.canvas.width !== L || photo.canvas.height !== H) { photo.canvas.width = L; photo.canvas.height = H; }
   photo.drawImage(video, 0, 0, L, H);
   try {
-    // IA n°1 une fois sur trois quand on suit déjà quelqu'un : sa place change peu entre deux images
-    const vu = suivi && ++suivi.age <= 2 ? suivi : await chercher(L, H);
-    const resultat = vu.personne ? await examiner(vu.personne, vu.carre, L, H) : null;
-    if (resultat && scan < IMAGES_SCAN) {
-      if (resultat.appris) scan++;
-      else if (!resultat.masque) scan = IMAGES_SCAN;       // IA n°2 absente : pas de scan possible
-    } else if (resultat) {
-      methode = resultat.masque ? 'corps ' + resultat.puce : 'rectangle';
-      // Touché : rouge. Viseur sur un objet, un mur ou le vide : on éteint tout de suite, sans attendre les 0,3 s.
-      if (resultat.touche) dernierTouche = performance.now();
-      else if (resultat.masque) dernierTouche = -1e9;
+    let resultat = null, cadres = [];
+    if (suivi) {
+      // On suit déjà quelqu'un : IA n°2 d'abord, et on affiche sa réponse tout de suite
+      const s = suivi;                       // copie : la recherche en parallèle peut changer « suivi » pendant l'attente
+      resultat = await examiner(s, L, H);
+      afficher(resultat);
+      cadres = s.cadres;
+      // En parallèle, une fois sur trois, l'IA n°1 met à jour sa place
+      if (++s.age > 2 && !recherche && suivi === s) rafraichir(s, resultat.touche, L, H);
+    } else {
+      const vu = await chercher(L, H);
+      cadres = vu.cadres;
+      if (vu.personne) { suivi = vu; resultat = await examiner(vu, L, H); }
+      afficher(resultat);
+      if (!vu.personne) gros = !gros;        // personne : on essaie l'autre plan à la prochaine image
     }
-    if (voirCadres && (resultat || !gros)) dessinerCadres(vu.cadres, resultat, L, H);
-    // Le plan qui a trouvé quelqu'un est gardé, sinon on essaie l'autre
-    if (!resultat) gros = !gros;
-    suivi = resultat?.touche ? vu : null;   // pas touché : on recherche tout le monde à la prochaine image
+    trouverPartie(resultat);
+    if (voirCadres && (resultat || !gros)) dessinerCadres(cadres, resultat, L, H);
     mesurer(performance.now() - debut);
-  } catch (e) {
-    console.error(e); ia = null;
-    ecrire($('etat'), "L'IA s'est arrêtée. Recharge la page.");
-  }
+  } catch (e) { arreter(e); }
   occupe = false;
+}
+function arreter(e) {
+  console.error(e); ia = null; vise = false;
+  ecrire($('etat'), "L'IA s'est arrêtée. Recharge la page.");
+}
+
+// Met à jour la place de la personne suivie, sans faire attendre le viseur
+let recherche = false;
+async function rafraichir(ancien, touche, L, H) {
+  recherche = true;
+  try {
+    const nouveau = await chercher(L, H);
+    if (suivi !== ancien) return;                                   // on est passé à autre chose entre-temps
+    if (nouveau.personne) suivi = nouveau;
+    else if (touche && ++ancien.perdu <= 3) ancien.age = 0;         // l'IA n°1 l'a perdu, mais l'IA n°2 voit encore un corps
+    else suivi = null;
+  } catch (e) { arreter(e); }
+  finally { recherche = false; }
+}
+
+// Quelle partie du corps ? Le visage et les cheveux, l'IA n°2 les connaît déjà. Pour le reste, on demande à l'IA n°3.
+let demandeZone = false, squelette = null;
+function trouverPartie(resultat) {
+  if (!vise || !resultat.masque) { squelette = null; return; }
+  if (resultat.tete) { zone = 'tete'; surTete = true; squelette = null; return; }
+  if (surTete) { zone = null; surTete = false; }                    // on vient de quitter la tête : on attend la réponse
+  if (demandeZone) return;
+  demandeZone = true;
+  const { gauche, haut, cote } = resultat;
+  ia.zone(resultat.pourZone()).then(z => {
+    if (!vise || surTete) return;                                   // le viseur a bougé entre-temps
+    zone = z.zone; squelette = z.points && { points: z.points, gauche, haut, cote };
+  }).catch(e => console.warn(e)).finally(() => { demandeZone = false; });
+}
+let surTete = false;
+
+// Met le viseur en rouge ou en blanc selon la réponse de l'IA n°2 (ou en blanc s'il n'y a personne)
+function afficher(resultat) {
+  if (resultat && scan < IMAGES_SCAN) {
+    if (resultat.appris) scan++;
+    else if (!resultat.masque) scan = IMAGES_SCAN;       // IA n°2 absente : pas de scan possible
+    vise = false;
+    return;
+  }
+  vise = !!resultat?.touche;
+  if (!vise) zone = null;
+  if (resultat) methode = resultat.masque ? 'corps ' + resultat.puce : 'rectangle';
 }
 
 // IA n°1 : trouve les personnes et choisit celle qui est sous le viseur
@@ -131,11 +187,11 @@ async function chercher(L, H) {
   if (gros && vises.some(coupe)) vises = [];   // personne trop proche pour le gros plan : le plan large s'en occupe
   // Plusieurs personnes au même endroit : on découpe autour de la plus grande, l'IA n°2 colorie tout le monde
   const personne = vises.sort((a, b) => b.l * b.h - a.l * a.h)[0];
-  return { cadres, personne, carre: { gauche, haut, cote, bord }, age: 0 };
+  return { cadres, personne, carre: { gauche, haut, cote, bord }, age: 0, perdu: 0 };
 }
 
 // IA n°2 : découpe UNE personne dans l'image nette et demande si le viseur est sur son corps
-async function examiner(k, carre, L, H) {
+async function examiner({ personne: k, carre }, L, H) {
   // Personne coupée par le carré de l'IA n°1 : on prolonge le rectangle jusqu'au bord de l'image
   let x1 = k.x, y1 = k.y, x2 = k.x + k.l, y2 = k.y + k.h;
   if (x1 < carre.gauche + carre.bord) x1 = 0;
@@ -152,13 +208,22 @@ async function examiner(k, carre, L, H) {
     vx: (L / 2 - gauche) * e, vy: (H / 2 - haut) * e,
     // Zone comparée : un cinquième de la largeur de la personne
     rayon: Math.max(4, Math.round(0.2 * Math.min(k.l, k.h * 0.8) * e)),
-    scan: scan >= IMAGES_SCAN ? null : scan ? 'suite' : 'debut', detail: voirCadres,
+    scan: scan >= IMAGES_SCAN ? null : scan ? 'suite' : 'debut', detail: voirCadres, rouge: vise,
   });
   ecartTenue = r.ecart ?? null;
   let touche;
   if (r.verdict === 'illisible') touche = cadresVises([k], L / 2, H / 2, 0.08).length > 0;   // IA n°2 absente : rectangle, avec 8 % retirés de chaque côté
   else touche = r.verdict === 'corps';
-  return { ...r, touche, gauche, haut, cote };
+  // Pour l'IA n°3, on cache en gris ce qui est hors du rectangle : sinon elle peut choisir le voisin
+  const pourZone = () => {
+    decoupe.fillRect(0, 0, DECOUPE, DECOUPE);
+    decoupe.save();
+    decoupe.beginPath(); decoupe.rect((x1 - gauche) * e, (y1 - haut) * e, (x2 - x1) * e, (y2 - y1) * e); decoupe.clip();
+    decoupe.drawImage(photo.canvas, -gauche * e, -haut * e, L * e, H * e);
+    decoupe.restore();
+    return { image: decoupe.getImageData(0, 0, DECOUPE, DECOUPE), vx: (L / 2 - gauche) * e, vy: (H / 2 - haut) * e };
+  };
+  return { ...r, touche, gauche, haut, cote, pourZone };
 }
 
 // ---------- 4. LES AIDES POUR LE TEST ----------
@@ -170,9 +235,16 @@ function dessinerCadres(cadres, resultat, Lv, Hv) {
   for (const k of cadres) pinceau.strokeRect(X(k.x), Y(k.y), k.l * e, k.h * e);
   if (!resultat?.masque) return;
   const couleur = calque.createImageData(DECOUPE, DECOUPE), [r, v, b] = resultat.touche ? [255, 59, 47] : [70, 200, 255];
-  resultat.masque.forEach((corps, i) => {  if (corps) couleur.data.set([r, v, b, 130], i * 4); });
+  resultat.masque.forEach((corps, i) => { if (corps) couleur.data.set([r, v, b, 130], i * 4); });
   calque.putImageData(couleur, 0, 0);
   pinceau.drawImage(calque.canvas, X(resultat.gauche), Y(resultat.haut), resultat.cote * e, resultat.cote * e);
+  if (!squelette) return;
+  const { points, gauche, haut, cote } = squelette;
+  // Le « squelette » de l'IA n°3 : bras, jambes et torse
+  const f = cote / DECOUPE * e, px = n => X(gauche) + points[n].x * f, py = n => Y(haut) + points[n].y * f;
+  pinceau.strokeStyle = '#fff'; pinceau.beginPath();
+  for (const [a, b] of [...BRAS, ...JAMBES, [11, 12], [12, 24], [24, 23], [23, 11]]) { pinceau.moveTo(px(a), py(a)); pinceau.lineTo(px(b), py(b)); }
+  pinceau.stroke();
 }
 let dernierAffichage = 0;
 function mesurer(ms) {
@@ -190,7 +262,7 @@ $('cadres').onclick = () => {
   pinceau.clearRect(0, 0, dessin.width, dessin.height);
 };
 
-$('rescan').onclick = () => { scan = 0; suivi = null; dernierTouche = -1e9; };
+$('rescan').onclick = () => { scan = 0; suivi = null; vise = false; zone = null; };
 
 $('inverser').onclick = async () => {
   $('inverser').disabled = true;
@@ -201,7 +273,7 @@ $('inverser').onclick = async () => {
     console.warn(e); sens = avant;
     await ouvrirCamera().catch(() => ecrire($('etat'), 'Caméra coupée. Recharge la page.'));
   }
-  dernierTouche = -1e9;
+  suivi = null; vise = false; zone = null;
   pinceau.clearRect(0, 0, dessin.width, dessin.height);
   $('inverser').disabled = false;
 };

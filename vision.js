@@ -1,10 +1,11 @@
-// VISION.JS : les deux IA du jeu.
+// VISION.JS : les IA du jeu.
 //   IA n°1 (personnes.tflite)  : trouve les personnes et les entoure d'un rectangle.
 //   IA n°2 (corps.tflite)      : classe chaque pixel : décor, cheveux, peau, visage, vêtements ou objet tenu (coussin, sac...).
 // Ce fichier est utilisé à deux endroits : dans ia-worker.js (cas normal) et dans app.js.
-import { ObjectDetector, ImageSegmenter } from './vision_bundle.js';
-import { TAILLE, DECOUPE } from './reglages.js?v=4';
-import { apprendreTenue, comparerTenue, oublierTenue, SEUIL } from './tenue.js?v=4';
+import { ObjectDetector, ImageSegmenter, PoseLandmarker } from './vision_bundle.js';
+import { TAILLE, DECOUPE } from './reglages.js?v=5';
+import { lecteurDeZones } from './zones.js?v=5';
+import { apprendreTenue, comparerTenue, oublierTenue, SEUIL } from './tenue.js?v=5';
 
 const dossier = new URL('./', import.meta.url).href;
 
@@ -35,7 +36,7 @@ export function cadresVises(cadres, x, y, marge) {
 
 // ---------- IA n°2 : LE CORPS, SANS LES OBJETS ----------
 // Les 6 catégories du modèle : 0 décor, 1 cheveux, 2 peau du corps, 3 peau du visage, 4 vêtements, 5 objets
-const DECOR = 0, VETEMENTS = 4, OBJETS = 5;
+const DECOR = 0, PEAU = 2, VETEMENTS = 4, OBJETS = 5;
 
 const creer = async puce => ImageSegmenter.createFromOptions(await moteur(), {
   baseOptions: { modelAssetPath: dossier + 'corps.tflite', delegate: puce },
@@ -49,10 +50,11 @@ function colorier(ia, image, notes) {
   const r = ia.segment(image);
   const decor = r.confidenceMasks[DECOR].getAsFloat32Array(), objets = r.confidenceMasks[OBJETS].getAsFloat32Array();
   const masque = new Uint8Array(decor.length);
-  // 1 = cheveux ou peau (corps, c'est sûr), 2 = tissu (vêtement... ou serviette : tenue.js tranchera)
+  // 1 = peau du corps, 2 = tissu (vêtement... ou serviette : tenue.js tranchera), 3 = cheveux ou visage
   const tissu = r.confidenceMasks[VETEMENTS].getAsFloat32Array();
+  const peau = r.confidenceMasks[PEAU].getAsFloat32Array();
   notes?.set(decor);                 // pour comparer CPU et GPU au chargement
-  for (let i = 0; i < masque.length; i++) if (1 - decor[i] - objets[i] > 0.5) masque[i] = tissu[i] > 0.4 ? 2 : 1;
+  for (let i = 0; i < masque.length; i++) if (1 - decor[i] - objets[i] > 0.5) masque[i] = tissu[i] > 0.4 ? 2 : peau[i] > 0.4 ? 1 : 3;
   r.close();
   return masque;
 }
@@ -89,18 +91,19 @@ export async function chargerSilhouette() {
 
   // image : la personne découpée. vx, vy : où tombe le viseur dans cette découpe.
   // rayon : taille de la zone de tissu comparée. scan : on apprend la tenue. detail : on veut le masque complet à afficher.
-  return ({ image, vx, vy, rayon, scan, detail }) => {
+  // rouge : le viseur était déjà rouge. On est alors un peu plus tolérant, pour qu'il ne clignote pas au bord du corps.
+  return ({ image, vx, vy, rayon, scan, detail, rouge }) => {
     const masque = colorier(ia, image);
     // On regarde le pixel visé et ses 8 voisins : il en faut au moins 5 sur 9 qui soient du corps
-    let nb = 0, nbTissu = 0;
+    let nb = 0, nbTissu = 0, nbTete = 0;
     for (let y = Math.round(vy) - 1; y <= Math.round(vy) + 1; y++)
       for (let x = Math.round(vx) - 1; x <= Math.round(vx) + 1; x++)
-        if (x >= 0 && y >= 0 && x < DECOUPE && y < DECOUPE) { const m = masque[y * DECOUPE + x]; nb += m > 0; nbTissu += m === 2; }
-    let verdict = nb >= 5 ? 'corps' : 'vide', ecart = null;
+        if (x >= 0 && y >= 0 && x < DECOUPE && y < DECOUPE) { const m = masque[y * DECOUPE + x]; nb += m > 0; nbTissu += m === 2; nbTete += m === 3; }
+    let verdict = nb >= (rouge ? 3 : 5) ? 'corps' : 'vide', ecart = null;
     if (scan) {
       // Pour un scan utile, il faut voir assez de vêtements ET de peau ou de cheveux
       let tissu = 0, peau = 0;
-      for (const m of masque) { tissu += m === 2; peau += m === 1; }
+      for (const m of masque) { tissu += m === 2; peau += m === 1 || m === 3; }
       if (scan === 'debut') oublierTenue();
       if (tissu < 2500 || peau < 300) return { verdict: 'vide', masque, puce, appris: false };
       apprendreTenue(image, masque, rayon);
@@ -110,6 +113,15 @@ export async function chargerSilhouette() {
       ecart = comparerTenue(image, masque, rayon, vx, vy, detail);
       if (ecart > SEUIL) verdict = 'vide';        // du tissu, mais pas le sien : c'est un bouclier
     } else if (detail) comparerTenue(image, masque, rayon, vx, vy, true);
-    return { verdict, ecart, masque, puce };
+    return { verdict, ecart, masque, puce, tete: nbTete * 2 > nb };
   };
+}
+
+// ---------- IA n°3 : LES 33 POINTS DU CORPS (voir zones.js) ----------
+export async function chargerZones() {
+  return lecteurDeZones(await PoseLandmarker.createFromOptions(await moteur(), {
+    baseOptions: { modelAssetPath: dossier + 'silhouette.task', delegate: 'CPU' },
+    runningMode: 'IMAGE',
+    numPoses: 1,
+  }));
 }
