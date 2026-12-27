@@ -3,9 +3,9 @@
 //   IA n°2 (corps.tflite)      : classe chaque pixel : décor, cheveux, peau, visage, vêtements ou objet tenu (coussin, sac...).
 // Ce fichier est utilisé à deux endroits : dans ia-worker.js (cas normal) et dans app.js.
 import { ObjectDetector, ImageSegmenter, PoseLandmarker } from './vision_bundle.js';
-import { TAILLE, DECOUPE } from './reglages.js?v=5';
-import { lecteurDeZones } from './zones.js?v=5';
-import { apprendreTenue, comparerTenue, oublierTenue, SEUIL } from './tenue.js?v=5';
+import { TAILLE, DECOUPE } from './reglages.js?v=6';
+import { lecteurDeZones } from './zones.js?v=6';
+import { apprendreTenue, comparerTenue, oublierTenue, SEUIL } from './tenue.js?v=6';
 
 const dossier = new URL('./', import.meta.url).href;
 

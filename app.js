@@ -1,7 +1,8 @@
 // APP.JS : le chef d'orchestre. Il ouvre la caméra, envoie des images à l'IA et met l'écran à jour.
-import { chargerIA, chargerSilhouette, chargerZones, cadresVises } from './vision.js?v=5';
-import { VERSION, TAILLE, DECOUPE } from './reglages.js?v=5';
-import { NOMS, BRAS, JAMBES } from './zones.js?v=5';
+import { chargerIA, chargerSilhouette, chargerZones, cadresVises } from './vision.js?v=6';
+import { VERSION, TAILLE, DECOUPE } from './reglages.js?v=6';
+import { preparerArme, remettreArme, reveillerSon } from './arme.js?v=6';
+import { NOMS, BRAS, JAMBES } from './zones.js?v=6';
 
 const $ = id => document.getElementById(id);
 const video = $('video'), dessin = $('dessin'), pinceau = dessin.getContext('2d');
@@ -72,7 +73,7 @@ async function avecWorker() {
 }
 function lancerWorker(name) {
   return new Promise((ok, echec) => {
-    const w = new Worker(new URL('./ia-worker.js?v=5', import.meta.url), { type: 'module', name });
+    const w = new Worker(new URL('./ia-worker.js?v=6', import.meta.url), { type: 'module', name });
     const file = [];             // questions en attente : le worker répond dans l'ordre où on les pose
     const demander = message => new Promise((ok, echec) => { file.push({ ok, echec }); w.postMessage(message, [message.image.data.buffer]); });
     const rate = e => { w.terminate(); const x = new Error(e); echec(x); file.forEach(a => a.echec(x)); };
@@ -85,19 +86,29 @@ function lancerWorker(name) {
   });
 }
 
+// ---------- 2 bis. LE SENS DU TÉLÉPHONE : on joue à l'horizontale ----------
+// Un site ne peut pas forcer l'écran à tourner sur iPhone : il peut seulement regarder comment on le tient
+const debout = matchMedia('(orientation: portrait)');
+let tour = 0;                  // change à chaque rotation : une analyse commencée avant est alors jetée
+debout.addEventListener('change', () => {
+  tour++; suivi = null; vise = false; zone = null; squelette = null;   // l'image a changé de forme : on recherche l'adversaire
+  pinceau.clearRect(0, 0, dessin.width, dessin.height);
+});
+
 // ---------- 3. LA BOUCLE : s'exécute à chaque rafraîchissement de l'écran ----------
 function boucle() {
   requestAnimationFrame(boucle);
-  if (ia && !occupe && video.videoWidth && video.readyState >= 2) analyserUneImage();
+  if (ia && !occupe && !debout.matches && video.videoWidth && video.readyState >= 2) analyserUneImage();
   $('viseur').classList.toggle('cible', vise);
   $('etat').classList.toggle('cible', vise);
-  if (ia) ecrire($('etat'), scan < IMAGES_SCAN ? 'Scan : vise ton adversaire, sans bouclier' : vise ? NOMS[zone] || 'Cible !' : 'Aucune cible');
+  $('jeu').classList.toggle('pret', !!ia && scan >= IMAGES_SCAN);
+  if (ia) ecrire($('etat'), scan < IMAGES_SCAN ? 'Scan : sans bouclier, tête visible' : vise ? NOMS[zone] || 'Cible !' : 'Aucune cible');
 }
 const ecrire = (element, texte) => { if (element.textContent !== texte) element.textContent = texte; };
 
 async function analyserUneImage() {
   occupe = true;
-  const debut = performance.now();
+  const debut = performance.now(), sensDuTour = tour;
   const L = video.videoWidth, H = video.videoHeight;
   // On garde une copie de l'image : les deux IA doivent regarder exactement la même
   if (photo.canvas.width !== L || photo.canvas.height !== H) { photo.canvas.width = L; photo.canvas.height = H; }
@@ -108,6 +119,7 @@ async function analyserUneImage() {
       // On suit déjà quelqu'un : IA n°2 d'abord, et on affiche sa réponse tout de suite
       const s = suivi;                       // copie : la recherche en parallèle peut changer « suivi » pendant l'attente
       resultat = await examiner(s, L, H);
+      if (sensDuTour !== tour) { occupe = false; return; }     // téléphone tourné pendant l'attente
       afficher(resultat);
       cadres = s.cadres;
       // En parallèle, une fois sur trois, l'IA n°1 met à jour sa place
@@ -115,7 +127,9 @@ async function analyserUneImage() {
     } else {
       const vu = await chercher(L, H);
       cadres = vu.cadres;
-      if (vu.personne) { suivi = vu; resultat = await examiner(vu, L, H); }
+      if (vu.personne) resultat = await examiner(vu, L, H);
+      if (sensDuTour !== tour) { occupe = false; return; }
+      if (vu.personne) suivi = vu;
       afficher(resultat);
       if (!vu.personne) gros = !gros;        // personne : on essaie l'autre plan à la prochaine image
     }
@@ -174,24 +188,24 @@ function afficher(resultat) {
 }
 
 // IA n°1 : trouve les personnes et choisit celle qui est sous le viseur
-async function chercher(L, H) {
+async function chercher(L, H, source = photo.canvas, plan = gros) {
   // On lui donne un carré pris au centre
-  const cote = Math.min(L, H) * (gros ? 0.5 : 1), gauche = (L - cote) / 2, haut = (H - cote) / 2, e = cote / TAILLE, bord = cote * 0.02;
-  petite.drawImage(photo.canvas, gauche, haut, cote, cote, 0, 0, TAILLE, TAILLE);
+  const cote = Math.min(L, H) * (plan ? 0.5 : 1), gauche = (L - cote) / 2, haut = (H - cote) / 2, e = cote / TAILLE, bord = cote * 0.02;
+  petite.drawImage(source, gauche, haut, cote, cote, 0, 0, TAILLE, TAILLE);
   // Les cadres reviennent en pixels de la petite image : on les remet en pixels de la caméra
   const cadres = (await ia.cadres(petite.getImageData(0, 0, TAILLE, TAILLE)))
     .map(k => ({ x: gauche + k.x * e, y: haut + k.y * e, l: k.l * e, h: k.h * e }));
   const coupe = k => k.x < gauche + bord || k.y < haut + bord || k.x + k.l > gauche + cote - bord || k.y + k.h > haut + cote - bord;
   // Marge négative : on prend un peu plus large que le rectangle, l'IA n°2 fera le tri
   let vises = cadresVises(cadres, L / 2, H / 2, -0.05);
-  if (gros && vises.some(coupe)) vises = [];   // personne trop proche pour le gros plan : le plan large s'en occupe
+  if (plan && vises.some(coupe)) vises = [];   // personne trop proche pour le gros plan : le plan large s'en occupe
   // Plusieurs personnes au même endroit : on découpe autour de la plus grande, l'IA n°2 colorie tout le monde
   const personne = vises.sort((a, b) => b.l * b.h - a.l * a.h)[0];
   return { cadres, personne, carre: { gauche, haut, cote, bord }, age: 0, perdu: 0 };
 }
 
 // IA n°2 : découpe UNE personne dans l'image nette et demande si le viseur est sur son corps
-async function examiner({ personne: k, carre }, L, H) {
+async function examiner({ personne: k, carre }, L, H, source = photo.canvas, rouge = vise) {
   // Personne coupée par le carré de l'IA n°1 : on prolonge le rectangle jusqu'au bord de l'image
   let x1 = k.x, y1 = k.y, x2 = k.x + k.l, y2 = k.y + k.h;
   if (x1 < carre.gauche + carre.bord) x1 = 0;
@@ -202,13 +216,13 @@ async function examiner({ personne: k, carre }, L, H) {
   const cote = Math.max(x2 - x1, y2 - y1) * 1.1, e = DECOUPE / cote;
   const gauche = (x1 + x2 - cote) / 2, haut = (y1 + y2 - cote) / 2;
   decoupe.fillStyle = '#808080'; decoupe.fillRect(0, 0, DECOUPE, DECOUPE);   // gris là où la découpe dépasse de l'image
-  decoupe.drawImage(photo.canvas, -gauche * e, -haut * e, L * e, H * e);
+  decoupe.drawImage(source, -gauche * e, -haut * e, L * e, H * e);
   const r = await ia.corps({
     image: decoupe.getImageData(0, 0, DECOUPE, DECOUPE),
     vx: (L / 2 - gauche) * e, vy: (H / 2 - haut) * e,
     // Zone comparée : un cinquième de la largeur de la personne
     rayon: Math.max(4, Math.round(0.2 * Math.min(k.l, k.h * 0.8) * e)),
-    scan: scan >= IMAGES_SCAN ? null : scan ? 'suite' : 'debut', detail: voirCadres, rouge: vise,
+    scan: scan >= IMAGES_SCAN ? null : scan ? 'suite' : 'debut', detail: voirCadres, rouge,
   });
   ecartTenue = r.ecart ?? null;
   let touche;
@@ -219,11 +233,44 @@ async function examiner({ personne: k, carre }, L, H) {
     decoupe.fillRect(0, 0, DECOUPE, DECOUPE);
     decoupe.save();
     decoupe.beginPath(); decoupe.rect((x1 - gauche) * e, (y1 - haut) * e, (x2 - x1) * e, (y2 - y1) * e); decoupe.clip();
-    decoupe.drawImage(photo.canvas, -gauche * e, -haut * e, L * e, H * e);
+    decoupe.drawImage(source, -gauche * e, -haut * e, L * e, H * e);
     decoupe.restore();
     return { image: decoupe.getImageData(0, 0, DECOUPE, DECOUPE), vx: (L / 2 - gauche) * e, vy: (H / 2 - haut) * e };
   };
   return { ...r, touche, gauche, haut, cote, pourZone };
+}
+
+// ---------- 3 bis. LE TIR : chaque balle est jugée sur l'image prise au moment de l'appui ----------
+// Quatre images de réserve, réutilisées : l'iPhone supporte mal qu'on en crée 6 par seconde
+const reserve = Array.from({ length: 4 }, () => toile(1, 1));
+
+function photographier() {
+  if (!ia || debout.matches || scan < IMAGES_SCAN || !video.videoWidth || video.readyState < 2) return null;
+  const image = reserve.pop();
+  if (!image) return null;                       // 4 tirs attendent déjà leur réponse : l'arme patiente
+  const L = video.videoWidth, H = video.videoHeight;
+  if (image.canvas.width !== L || image.canvas.height !== H) { image.canvas.width = L; image.canvas.height = H; }
+  image.drawImage(video, 0, 0, L, H);
+  const vu = suivi, rouge = vise;                // ce qu'on savait au moment de l'appui
+  return () => juger(image.canvas, L, H, vu, rouge).finally(() => reserve.push(image));
+}
+
+async function juger(source, L, H, vu, rouge) {
+  let r = null;
+  if (vu) r = await examiner(vu, L, H, source, rouge);
+  if (!r?.touche) {
+    // Personne suivie loin du viseur (ou personne de suivie) : on la cherche sur l'image du tir
+    const k = vu?.personne, dedans = k && cadresVises([k], L / 2, H / 2, -0.05).length;
+    if (!dedans) for (const plan of [gros, !gros]) {
+      const neuf = await chercher(L, H, source, plan);
+      if (scan < IMAGES_SCAN) break;                 // scan relancé entre-temps : ne pas le polluer
+      if (neuf.personne) { r = await examiner(neuf, L, H, source, rouge); break; }
+    }
+  }
+  if (!r?.touche) return { touche: false, zone: null };
+  if (r.tete) return { touche: true, zone: 'tete' };
+  if (!r.masque) return { touche: true, zone: null };
+  return { touche: true, zone: (await ia.zone(r.pourZone())).zone };
 }
 
 // ---------- 4. LES AIDES POUR LE TEST ----------
@@ -262,7 +309,7 @@ $('cadres').onclick = () => {
   pinceau.clearRect(0, 0, dessin.width, dessin.height);
 };
 
-$('rescan').onclick = () => { scan = 0; suivi = null; vise = false; zone = null; };
+$('rescan').onclick = () => { scan = 0; suivi = null; vise = false; zone = null; remettreArme(); };
 
 $('inverser').onclick = async () => {
   $('inverser').disabled = true;
@@ -273,7 +320,7 @@ $('inverser').onclick = async () => {
     console.warn(e); sens = avant;
     await ouvrirCamera().catch(() => ecrire($('etat'), 'Caméra coupée. Recharge la page.'));
   }
-  suivi = null; vise = false; zone = null;
+  suivi = null; vise = false; zone = null; remettreArme();
   pinceau.clearRect(0, 0, dessin.width, dessin.height);
   $('inverser').disabled = false;
 };
@@ -290,9 +337,11 @@ fetch('version.txt', { cache: 'no-store' }).then(r => r.ok ? r.text() : VERSION)
 
 $('activer').onclick = async () => {
   $('activer').disabled = true; $('message').textContent = '';
+  reveillerSon();
   try { await ouvrirCamera(); }
   catch (e) { console.warn(e); $('message').textContent = expliquer(e); $('activer').disabled = false; return; }
   $('accueil').hidden = true; $('jeu').hidden = false;
+  preparerArme(photographier);
   navigator.wakeLock?.request('screen').catch(() => {});   // empêche l'écran de s'éteindre
   boucle();
   preparerIA().catch(e => { console.error(e); ecrire($('etat'), "L'IA n'a pas chargé. Vérifie ta connexion et recharge."); });

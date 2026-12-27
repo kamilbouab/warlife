@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#23281c">
 <title>Laser game</title>
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 
@@ -13,7 +13,7 @@
 <main id="accueil">
   <svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="62"/><path d="M100 14v52M100 134v52M14 100h52M134 100h52"/><circle class="point" cx="100" cy="100" r="7"/></svg>
   <h1>Laser game</h1>
-  <p>Étape 2 : les zones du corps. Vise ton adversaire sans bouclier une seconde pour scanner sa tenue. Ensuite, le viseur rougit sur son corps et dit la partie visée, mais pas sur ce qui le protège.</p>
+  <p>Étape 3 : tirer. Vise ton adversaire sans bouclier une seconde pour scanner sa tenue. Ensuite, le viseur rougit sur son corps et dit la partie visée, mais pas sur ce qui le protège. Garde le doigt sur Tirer pour tirer en rafale. On joue avec le téléphone à l'horizontale (verrouillage de l'orientation désactivé).</p>
   <button id="activer">Activer la caméra</button>
   <p id="message" role="status"></p>
   <p id="version"></p>
@@ -26,6 +26,14 @@
   <div id="viseur" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
   <p id="etat" role="status">Chargement de l'IA…</p>
   <p id="mesures"></p>
+  <div id="tourner"><p><b>Tourne ton téléphone</b>On joue à l'horizontale. Si l'écran ne tourne pas, désactive le verrouillage de l'orientation dans le Centre de contrôle.</p></div>
+  <p id="degats" role="status"></p>
+  <div id="arme">
+    <button id="viser" aria-pressed="false">Viser ×2</button>
+    <p id="balles"></p>
+    <button id="recharger">Recharger</button>
+    <button id="tirer">Tirer</button>
+  </div>
   <div id="boutons">
     <button id="inverser">Inverser</button>
     <button id="rescan">Refaire le scan</button>
@@ -33,6 +41,6 @@
   </div>
 </section>
 
-<script type="module" src="app.js?v=5"></script>
+<script type="module" src="app.js?v=6"></script>
 </body>
 </html>

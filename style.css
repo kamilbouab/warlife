@@ -29,10 +29,37 @@ h1 { font-size: 40px; line-height: 1.05; font-weight: 900; letter-spacing: -.02e
 #etat, #mesures { position: absolute; left: 50%; transform: translateX(-50%); background: #14170fd9; border-radius: 10px; padding: 7px 14px; white-space: nowrap; }
 #etat { top: calc(14px + env(safe-area-inset-top)); font-weight: 700; }
 #etat.cible { background: var(--rouge); color: #1c0300; }
-#mesures { bottom: calc(82px + env(safe-area-inset-bottom)); font-size: 14px; font-variant-numeric: tabular-nums; }
+#mesures { bottom: calc(4px + env(safe-area-inset-bottom)); font-size: 12px; padding: 3px 10px !important; font-variant-numeric: tabular-nums; }
 #mesures:empty { display: none; }
-#boutons { position: absolute; bottom: calc(20px + env(safe-area-inset-bottom)); left: 0; right: 0; display: flex; justify-content: center; gap: 10px; }
-#boutons button { padding: 10px 14px; font-size: 15px; white-space: nowrap; }
+#boutons { position: absolute; top: calc(14px + env(safe-area-inset-top)); left: calc(14px + env(safe-area-inset-left)); display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+#boutons button { min-height: 40px; padding: 6px 12px; font-size: 14px; white-space: nowrap; background: #e6d9b4cc; }
+
+/* L'arme : visible seulement quand le scan est fini */
+#arme { visibility: hidden; }
+#jeu.pret #arme { visibility: visible; }
+#arme button, #balles { position: absolute; touch-action: none; }
+#arme button { border-radius: 50%; box-shadow: 0 2px 10px #0008; padding: 0; }
+#tirer { right: calc(24px + env(safe-area-inset-right)); bottom: calc(26px + env(safe-area-inset-bottom)); width: 104px; height: 104px; background: var(--rouge) !important; color: #1c0300 !important; font-size: 20px; }
+#tirer.appuye { transform: scale(.93); filter: brightness(.85); }
+#recharger { right: calc(36px + env(safe-area-inset-right)); bottom: calc(144px + env(safe-area-inset-bottom)); width: 80px; height: 80px; font-size: 14px !important; }
+#viser { left: calc(24px + env(safe-area-inset-left)); bottom: calc(38px + env(safe-area-inset-bottom)); width: 80px; height: 80px; font-size: 15px !important; }
+#viser[aria-pressed="true"] { background: #fff; outline: 4px solid var(--rouge); }
+#balles { left: 50%; transform: translateX(-50%); bottom: calc(34px + env(safe-area-inset-bottom)); background: #14170fd9; border-radius: 10px; padding: 7px 12px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#balles.bas { color: #ff8a80; }
+#degats { position: absolute; left: 0; right: 0; top: calc(50% - 100px); text-align: center; font-size: 30px; font-weight: 900; text-shadow: 0 0 4px #000, 0 2px 6px #000; pointer-events: none; }
+#degats.touche { color: #ff6a5e; }
+#degats.tete { color: #ffd23f; font-size: 36px; }
+#degats.rate { color: #fff; font-size: 18px; opacity: .8; }
+#viseur.recul i { top: -44px; }
+
+/* Viser : zoom x2 autour du centre, là où est le viseur */
+.zoom #video, .zoom #dessin { transform: scale(2); }
+.miroir.zoom #video, .miroir.zoom #dessin { transform: scale(-2, 2); }
 .miroir #video, .miroir #dessin { transform: scaleX(-1); }
+/* Téléphone debout : un écran demande de le tourner et cache le jeu */
+#tourner { position: absolute; inset: 0; z-index: 10; background: var(--kaki); display: none; align-items: center; justify-content: center; padding: 32px; text-align: center; }
+#tourner p { max-width: 28ch; }
+#tourner b { display: block; font-size: 26px; margin-bottom: 12px; }
+@media (orientation: portrait) { #tourner { display: flex; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 #version { font-size: 14px; opacity: .8; }

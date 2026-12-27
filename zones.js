@@ -1,7 +1,7 @@
 // ZONES.JS : quelle partie du corps est sous le viseur ?
 // L'IA n°3 (silhouette.task, MediaPipe Pose) place 33 points sur le corps. On relie ces points pour former
 // des segments (épaule-coude, coude-poignet, hanche-genou...) et on cherche le plus proche du viseur.
-import { DECOUPE } from './reglages.js?v=5';
+import { DECOUPE } from './reglages.js?v=6';
 
 export const NOMS = { tete: 'Tête', torse: 'Torse', bras: 'Bras', jambes: 'Jambes' };
 // Numéros des points utiles : 0 nez, 7-8 oreilles, 11-12 épaules, 13-14 coudes, 15-16 poignets, 19-20 mains, 23-24 hanches, 25-26 genoux, 27-28 chevilles, 31-32 pieds
