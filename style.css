@@ -63,3 +63,4 @@ h1 { font-size: 40px; line-height: 1.05; font-weight: 900; letter-spacing: -.02e
 @media (orientation: portrait) { #tourner { display: flex; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 #version { font-size: 14px; opacity: .8; }
+#astuce { font-size: 14px; background: #14170f; border-radius: 12px; padding: 10px 14px; }

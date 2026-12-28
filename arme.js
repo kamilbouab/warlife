@@ -2,8 +2,8 @@
 // Ce fichier ne sait RIEN de la caméra ni des IA : app.js lui donne deux fonctions.
 //   photographier() : garde l'image du moment et renvoie « juger », ou null si on ne peut pas tirer
 //   juger()         : répond plus tard { touche, zone } après analyse de CETTE image
-import { ARME, DEGATS } from './reglages.js?v=6';
-import { NOMS } from './zones.js?v=6';
+import { ARME, DEGATS } from './reglages.js?v=7';
+import { NOMS } from './zones.js?v=7';
 
 const $ = id => document.getElementById(id);
 let balles = ARME.balles;
@@ -13,18 +13,29 @@ let dernierTir = 0;
 let partie = 0;            // change à chaque remise à zéro : les réponses en retard sont alors ignorées
 let photographier = () => null;
 
-// ---------- LES SONS, fabriqués par calcul (aucun fichier) ----------
-let audio = null, bruit = null;
+// ---------- LES SONS ----------
+// Le tir et le rechargement sont de vrais enregistrements (fichiers .wav). Les petits bips sont calculés.
+let audio = null, sonRecharge = null;
+const enregistrements = {};     // nom du fichier -> son décodé, prêt à partir sans délai
+async function charger(nom) {
+  try {
+    const reponse = await fetch(`${nom}.wav?v=7`);
+    if (!reponse.ok) throw new Error(reponse.status);
+    enregistrements[nom] = await audio.decodeAudioData(await reponse.arrayBuffer());
+  } catch (e) { console.warn('Son non chargé :', nom, e); }
+}
+function jouer(nom, force = 1) {
+  if (!audio || !enregistrements[nom]) return null;
+  const s = audio.createBufferSource(), v = audio.createGain();
+  s.buffer = enregistrements[nom]; v.gain.value = force;
+  s.connect(v).connect(audio.destination); s.start();
+  return s;
+}
 // L'iPhone n'autorise le son qu'après un appui du joueur : on appelle cette fonction à chaque appui
 export function reveillerSon() {
   const Contexte = window.AudioContext || window.webkitAudioContext;
   if (!Contexte) return;
-  if (!audio) {
-    audio = new Contexte();
-    bruit = audio.createBuffer(1, audio.sampleRate * 0.2, audio.sampleRate);       // 0,2 s de « chhh »
-    const s = bruit.getChannelData(0);
-    for (let i = 0; i < s.length; i++) s[i] = (Math.random() * 2 - 1) * (1 - i / s.length) ** 3;
-  }
+  if (!audio) { audio = new Contexte(); charger('tir'); charger('rechargement'); }
   if (audio.state !== 'running') audio.resume().catch(() => {});
 }
 // Un bip : sa hauteur (Hz), son départ et sa durée (secondes)
@@ -36,18 +47,11 @@ function bip(hauteur, depart, duree, force = 0.25, forme = 'square') {
   o.connect(v).connect(audio.destination); o.start(t); o.stop(t + duree);
 }
 const SONS = {
-  tir() {                                  // un souffle filtré + un coup grave
-    if (!audio) return;
-    const s = audio.createBufferSource(), f = audio.createBiquadFilter(), v = audio.createGain();
-    s.buffer = bruit; f.type = 'lowpass'; f.frequency.value = 2200; v.gain.value = 0.6;
-    s.connect(f).connect(v).connect(audio.destination); s.start();
-    bip(90, 0, 0.09, 0.5, 'sine');
-  },
+  tir: () => jouer('tir', 0.8),
   touche: () => bip(880, 0.03, 0.07),
   tete: () => { bip(1320, 0.03, 0.06); bip(1760, 0.1, 0.1); },
   vide: () => bip(160, 0, 0.04, 0.2),
-  recharge: () => { bip(300, 0, 0.05); bip(220, 0.15, 0.05); },
-  pret: () => bip(520, 0, 0.08),
+  recharge: () => { sonRecharge = jouer('rechargement'); },
 };
 
 // ---------- L'AFFICHAGE ----------
@@ -88,12 +92,12 @@ function lacher() { clearInterval(rafale); rafale = null; $('tirer').classList.r
 function recharger() {
   if (recharge || balles === ARME.balles) return;
   SONS.recharge();
-  recharge = setTimeout(() => { recharge = null; balles = ARME.balles; compteur(); SONS.pret(); }, ARME.rechargeMs);
+  recharge = setTimeout(() => { recharge = null; balles = ARME.balles; compteur(); }, ARME.rechargeMs);
   compteur();
 }
 // Chargeur plein, rien en cours (après « Refaire le scan » ou « Inverser »)
 export function remettreArme() {
-  partie++; lacher(); clearTimeout(recharge); recharge = null; balles = ARME.balles;
+  partie++; lacher(); sonRecharge?.stop(); sonRecharge = null; clearTimeout(recharge); recharge = null; balles = ARME.balles;
   clearTimeout(effacer); $('degats').textContent = ''; compteur();
 }
 

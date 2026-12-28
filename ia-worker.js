@@ -3,7 +3,7 @@
 // Ce fichier est lancé deux fois, pour que les IA travaillent en même temps au lieu de se faire la queue :
 //   « corps »    : IA n°2 seule. Elle décide du rouge ou du blanc, donc personne ne doit la faire attendre.
 //   « reperage » : IA n°1 (rectangles) et IA n°3 (partie du corps).
-import { chargerIA, chargerSilhouette, chargerZones } from './vision.js?v=6';
+import { chargerIA, chargerSilhouette, chargerZones } from './vision.js?v=7';
 
 const outils = {};
 

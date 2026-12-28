@@ -1,8 +1,8 @@
 // APP.JS : le chef d'orchestre. Il ouvre la caméra, envoie des images à l'IA et met l'écran à jour.
-import { chargerIA, chargerSilhouette, chargerZones, cadresVises } from './vision.js?v=6';
-import { VERSION, TAILLE, DECOUPE } from './reglages.js?v=6';
-import { preparerArme, remettreArme, reveillerSon } from './arme.js?v=6';
-import { NOMS, BRAS, JAMBES } from './zones.js?v=6';
+import { chargerIA, chargerSilhouette, chargerZones, cadresVises } from './vision.js?v=7';
+import { VERSION, TAILLE, DECOUPE } from './reglages.js?v=7';
+import { preparerArme, remettreArme, reveillerSon } from './arme.js?v=7';
+import { NOMS, BRAS, JAMBES } from './zones.js?v=7';
 
 const $ = id => document.getElementById(id);
 const video = $('video'), dessin = $('dessin'), pinceau = dessin.getContext('2d');
@@ -73,7 +73,7 @@ async function avecWorker() {
 }
 function lancerWorker(name) {
   return new Promise((ok, echec) => {
-    const w = new Worker(new URL('./ia-worker.js?v=6', import.meta.url), { type: 'module', name });
+    const w = new Worker(new URL('./ia-worker.js?v=7', import.meta.url), { type: 'module', name });
     const file = [];             // questions en attente : le worker répond dans l'ordre où on les pose
     const demander = message => new Promise((ok, echec) => { file.push({ ok, echec }); w.postMessage(message, [message.image.data.buffer]); });
     const rate = e => { w.terminate(); const x = new Error(e); echec(x); file.forEach(a => a.echec(x)); };
@@ -328,6 +328,8 @@ $('inverser').onclick = async () => {
 // ---------- 5. LE DÉMARRAGE ----------
 // Compare la version de cette page avec celle publiée. Si elle est en retard, on recharge la nouvelle.
 $('version').textContent = 'Version ' + VERSION;
+// Le conseil « plein écran » ne sert que si le jeu est ouvert dans le navigateur, pas depuis son icône
+$('astuce').hidden = navigator.standalone || matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
 fetch('version.txt', { cache: 'no-store' }).then(r => r.ok ? r.text() : VERSION).then(t => {
   const publiee = t.trim();
   if (publiee === VERSION) return;

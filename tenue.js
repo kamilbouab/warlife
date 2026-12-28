@@ -2,7 +2,7 @@
 // Pas d'IA ici, seulement des couleurs. On décrit un carré de tissu par ses proportions de couleurs
 // (« 60 % bleu foncé, 30 % blanc, 10 % rouge »). Au scan, on retient des centaines de ces carrés.
 // En jeu, on décrit le carré autour du viseur et on cherche le plus ressemblant dans la liste.
-import { DECOUPE as N } from './reglages.js?v=6';
+import { DECOUPE as N } from './reglages.js?v=7';
 
 export const SEUIL = 2.0;             // écart au-delà duquel ce n'est plus la tenue (0 = identique, 6 = rien en commun)
 const CASES_L = 8, CASES_AB = 24, TOTAL = CASES_L + 2 * CASES_AB;

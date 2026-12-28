@@ -1,3 +1,5 @@
 MediaPipe Tasks Vision 1.5.0 (Google) : licence Apache 2.0
 personnes.tflite : modele EfficientDet-Lite0 (google-coral/test_data), licence Apache 2.0, metadonnees ajoutees
 Texte de la licence : https://www.apache.org/licenses/LICENSE-2.0
+rechargement.wav : "Fast pistol reload [Bersa BP9CC 9x19]" par Sophia_C, https://freesound.org/s/467182/ , licence CC BY 4.0
+tir.wav : "boom-single-pistol-gunshot-16655", bibliotheque de sons vidIQ
